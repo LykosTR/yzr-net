@@ -59,6 +59,7 @@ flowchart LR
 | Yıldız kataloğu | En parlak 1 milyon yıldız | ESA Gaia DR3, HYG v4.1 (CC BY-SA 4.0) | haftada bir |
 | Galaksi kataloğu | ~50 bin galaksi | HyperLEDA | ayda bir |
 | Samanyolu panoraması | 360° galaktik görüntü | ESO / S. Brunier (CC BY 4.0) | ayda bir |
+| Samanyolu’nun ışığı | Yıldızların, tozun ve parlayan gazın ölçülmüş ışığı | ESA/Gaia/DPAC (DR3), Finkbeiner 2003 Hα (WHAM, VTSS, SHASSA), Schlegel, Finkbeiner ve Davis 1998 toz haritası | gerektikçe |
 | Yüzey haritaları | Ay, Merkür, Venüs, Mars, Ceres, Pluto ve büyük uyduların renk ve kabartma haritaları | USGS Astrogeology, NASA (LRO, MESSENGER, Magellan, Viking, MOLA, Dawn, New Horizons, Galileo, Voyager, Cassini), DLR | — |
 | Diğer cisim dokuları | Dev gezegenler, asteroit kayası; Uranüs uyduları, Haumea, Gonggong ve Sedna (temsilî) | NASA/JPL ve görev ekipleri; [Astra-Planetshine](https://www.deviantart.com/astra-planetshine) (sanatçının izniyle) | — |
 | Dünya atmosferi | Saçılma tabloları (gökyüzü, alacakaranlık, pus) | Hillaire (2020), Bruneton (2017) modelleri | — |
