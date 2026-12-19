@@ -19,13 +19,17 @@ Output (data/stars/out)
                 aliases = "|"-separated designations (α Ori, Alp Ori, alpha Ori, 58 Ori, HIP 27989, HD 39801, Gaia DR3 ...)
   st/<k>.json   shard k = ranks k*1000 .. k*1000+999: {"at": ms, "first": k*1000, "fields": [...], "rows": [...]}
                 row = [gaia id (0 = Hipparcos-only), ra deg, dec deg (ICRS, epoch 2016.0), parallax mas, mag (G; V for src 1),
-                       BP-RP, Teff K, radius Rsun, logg, luminosity Lsun, spectral type, src (0 Gaia, 1 Hipparcos/HYG), V]
-Missing Teff / radius / luminosity are left null; the client derives them from colour and absolute magnitude.
+                       BP-RP, Teff K, radius Rsun, logg, luminosity Lsun, spectral type, src (0 Gaia, 1 Hipparcos/HYG), V,
+                       tsrc (where Teff comes from: TSRC below)]
+Missing radius / luminosity are left null, Teff where the client's own colour relation gives it.
+Teff: GSP-Phot's (else the colour's), unless the star's spectral type, Gaia's ESP-HS class / hot-star Teff or its GSP-Spec
+contradict it (settle_teff): GSP-Phot takes M giants for dusty B stars, and Be stars for O stars.
   sky/0.bin, 1.bin, 2.bin  point cloud of every star, rank order (ranks 0..49999, 50000..249999, 250000..end), 16-byte
                 little-endian records, record i == rank i: float32 x, y, z (parsec, ICRS cartesian from ra/dec/parallax),
-                int16 absolute V magnitude*100 (clamped +-3000; 32767 = unknown: null mag or parallax <= 0, then x=y=z=0 if parallax unusable), uint16 Teff K (row Teff, else from BP-RP, else 5772)
-  sky/meta.json {"at", "n", "tiers": cumulative ends [50000, 250000, n], "rec": 16, "fields", "band": "V", "epoch": 2016.0}"""
-import csv, gzip, io, json, math, os, struct, sys, time, urllib.parse, urllib.request
+                int16 absolute V magnitude*100 (clamped +-3000; 32767 = unknown: null mag or parallax <= 0, then x=y=z=0 if parallax unusable), uint16 Teff K (row Teff, else from BP-RP; 0 = unknown)
+  sky/meta.json {"at", "n", "tiers": cumulative ends [50000, 250000, n], "rec": 16, "fields", "band": "V", "epoch": 2016.0,
+                "tsrc": {source: stars}}"""
+import csv, gzip, io, json, math, os, re, struct, sys, time, urllib.parse, urllib.request
 import xml.etree.ElementTree as ET
 
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "out")
@@ -44,12 +48,19 @@ BRIGHT_V, BRIGHT_PC = 7.5, 10000.0    # the naked-eye sky is kept whole: its sup
 # Bailer-Jones et al. 2021, photogeometric
 DIST_PC = {"HIP 5165": 56.7, "HIP 107259": 940.0, "HIP 117863": 2810.0, "HD 93308": 2350.0, "HIP 56769": 1690.0,
            "HIP 104642": 1032.0, "HIP 77442": 1313.0, "HIP 89341": 1553.0, "HIP 6242": 4172.0, "HIP 56201": 5506.0,
-           "HIP 57175": 6174.0, "HIP 72000": 1951.0, "HIP 89440": 2966.0}
+           "HIP 72000": 1951.0, "HIP 89440": 2966.0}
+# the same, over a Gaia parallax that is no help (3-4 sigma, RUWE high): the yellow hypergiants' stellar groups (arXiv
+# 2602.02449, Table 1): RW Cep (Berkeley 94), V810 Cen, HR 5171 A
+DIST_PC_OVER = {"HIP 110504": 3921.0, "HIP 57175": 2330.0, "HIP 67261": 2953.0}
+# temperatures no catalogue column has right: eta Car (its wind's photosphere, tau 2/3: Hillier et al. 2006), RW Cep (Anugu et al.
+# 2023), V810 Cen (Kienzle et al. 1998), HR 5171 A (Wittkowski et al. 2017)
+TEFF_K = {"HD 93308": 9210, "HIP 110504": 4200, "HIP 57175": 5970, "HIP 67261": 4290}
 NEAR_PC = 25.0                        # the Sun's neighbours stay whatever their V (red dwarfs are faint in V)
 EPOCH = 2016.0                        # every position (Gaia DR3's); HYG's are J2000
 HIP2 = os.path.join(os.path.dirname(os.path.abspath(__file__)), "hip2_bright.csv.gz")
 SHARD = 1000
-ROW_FIELDS = ["id", "ra", "dec", "plx", "mag", "bprp", "teff", "R", "logg", "L", "sp", "src", "v"]
+ROW_FIELDS = ["id", "ra", "dec", "plx", "mag", "bprp", "teff", "R", "logg", "L", "sp", "src", "v", "tsrc"]
+TSRC = ["unknown", "gsp-phot", "colour", "spectral type", "esp-hs", "gsp-spec", "paper", "brightness"]   # tsrc = the index
 GREEK = {"Alp": "α", "Bet": "β", "Gam": "γ", "Del": "δ", "Eps": "ε", "Zet": "ζ", "Eta": "η", "The": "θ", "Iot": "ι",
          "Kap": "κ", "Lam": "λ", "Mu": "μ", "Nu": "ν", "Xi": "ξ", "Omi": "ο", "Pi": "π", "Rho": "ρ", "Sig": "σ",
          "Tau": "τ", "Ups": "υ", "Phi": "φ", "Chi": "χ", "Psi": "ψ", "Ome": "ω"}
@@ -150,12 +161,12 @@ def hyg_row(r, plx=None):
     bprp = None if ci is None else 1.3 * ci - 0.06   # rough B-V -> BP-RP, only used as a colour fallback
     ra, dec = hyg_pos(r)
     return [0, _r(ra, 6), _r(dec, 6), _r(1000.0 / d, 4), _r(mag, 3), _r(bprp, 3),
-            _r(teff, 0), _r(R, 3), None, _r(L, 4), (r.get("spect") or None), 1, _r(mag, 3)]
+            _r(teff, 0), _r(R, 3), None, _r(L, 4), (r.get("spect") or None), 1, _r(mag, 3), 2 if teff else 0]
 
 
 class Hyg:
-    """One HYG star. row = None: no usable distance."""
-    __slots__ = ("disp", "al", "sp", "hip", "v", "bprp", "ra", "dec", "plx", "err", "row")
+    """One HYG star. row = None: no usable distance. cited: its distance is a paper's, over every parallax."""
+    __slots__ = ("disp", "al", "sp", "hip", "v", "bprp", "ra", "dec", "plx", "err", "row", "cited", "teff")
 
     def __init__(self, r, hip2):
         self.disp, self.al = hyg_names(r)
@@ -165,7 +176,12 @@ class Hyg:
         self.bprp = None if ci is None else 1.3 * ci - 0.06
         self.ra, self.dec = hyg_pos(r)
         plx, err = hip2.get(self.hip, (None, None))
-        pc = DIST_PC.get("HIP %s" % r.get("hip")) or DIST_PC.get("HD %s" % r.get("hd"))
+        keys = ["HIP %s" % r.get("hip"), "HD %s" % r.get("hd")]
+        pick = lambda t: next((t[k] for k in keys if k in t), None)
+        self.teff, self.cited = pick(TEFF_K), pick(DIST_PC_OVER)
+        pc = self.cited or pick(DIST_PC)
+        if self.cited:
+            r = dict(r, dist="")
         if pc:
             plx, err = 1000.0 / pc, 0.0
         self.row = hyg_row(r, plx if plx and plx > MIN_SN * err else None)
@@ -188,8 +204,8 @@ MIN_SN = 3.0                          # a bright star's parallax over its error:
 
 
 def parse_gaia(records):
-    """Gaia records (dicts, or CSV text) -> {source id: (row, hip or None, parallax error or None)}. A row whose parallax
-    is None had no usable one. Pure; unit-tested."""
+    """Gaia records (dicts, or CSV text) -> {source id: (row, hip or None, parallax error or None, hint)}. A row whose
+    parallax is None had no usable one; hint = its other temperatures (gaia_hint). Pure; unit-tested."""
     out = {}
     if isinstance(records, str):
         records = csv.DictReader(io.StringIO(records))
@@ -204,8 +220,209 @@ def parse_gaia(records):
         v = None if c is None else g + v_minus_g(c)
         out[int(r["source_id"])] = ([int(r["source_id"]), _r(ra, 6), _r(dec, 6), _r(plx, 4), _r(g, 3), _r(c, 3),
                                      _r(_f(r["teff_gspphot"]), 0), _r(rad, 3), _r(_f(r["logg_gspphot"]), 2),
-                                     _r(_f(r["lum_flame"]), 4), None, 0, _r(v, 3)], int(hip) if hip else None, err)
+                                     _r(_f(r["lum_flame"]), 4), None, 0, _r(v, 3), 1 if _f(r["teff_gspphot"]) else 0],
+                                    int(hip) if hip else None, err, gaia_hint(r))
     return out
+
+
+def gaia_hint(r):
+    """(ESP-HS / ESP-ELS class "O" .. "M", "CSTAR" or "", ESP-HS Teff, a good GSP-Spec Teff, is BP-RP the star's own). Pure.
+    ESP-HS at its grid's edge (~54,600 K) is a failed fit of a Sun-like star: nothing of it counts.
+    BP + RP far over G (the corrected excess factor, Riello et al. 2021, Table 2): a bright neighbour's light in them.
+    GSP-Spec's flags: digits 1-8 (broadening, velocity, flux noise, extrapolation) at most 1 and the KM-giant digit 13 = 0:
+    with it set the Teff is the grid's 4,250 K whatever the star."""
+    fl = r.get("flags_gspspec") or ""
+    ok = len(fl) >= 13 and max(fl[:8]) <= "1" and fl[12] == "0"
+    cls, hs = (r.get("spectraltype_esphs") or "").strip(), _f(r.get("teff_esphs"))
+    if hs and hs > 50000:
+        cls, hs = "", None
+    c, ex = _f(r.get("bp_rp")), _f(r.get("phot_bp_rp_excess_factor"))
+    own = True
+    if c is not None and ex is not None:
+        own = ex - (1.15436 + 0.033772 * c + 0.032277 * c * c if c < 0.5 else 1.057572 + 0.140537 * c if c >= 4 else
+                    1.162004 + 0.011464 * c + 0.049255 * c * c - 0.005879 * c ** 3) < 0.5
+    return cls, hs, _f(r.get("teff_gspspec")) if ok else None, own
+
+
+NO_HINT = ("", None, None, True)
+
+
+# ---------------------------------------------------------------- temperatures
+# Teff by spectral type (K; subtype counted from O0 = 0, B0 = 10 ... M0 = 60): dwarfs Pecaut & Mamajek 2013 (v2022.04.16);
+# giants to A as the dwarfs, then Cox 2000 to G5, K-M van Belle et al. 2021 (Table 9, binned); supergiants B Crowther et al.
+# 2006 and Markova & Puls 2008, A-G Cox 2000, K-M Levesque et al. 2005 (Table 5)
+T_V = [(3, 44900), (5, 41400), (7, 37100), (9, 33300), (10, 31400), (11, 26000), (12, 20600), (13, 17000), (15, 15700), (17, 14000),
+       (18, 12300), (19, 10700), (20, 9700), (22, 8800), (25, 8100), (27, 7760), (30, 7220), (32, 6820), (35, 6550), (38, 6180),
+       (40, 5930), (42, 5770), (45, 5660), (48, 5480), (50, 5270), (52, 5100), (53, 4830), (54, 4600), (55, 4440), (57, 4100),
+       (60, 3850), (61, 3660), (62, 3560), (63, 3430), (64, 3210), (65, 3060), (66, 2810), (67, 2680), (68, 2570), (69, 2380)]
+T_III = [(3, 43000), (5, 39500), (7, 35500), (9, 31800), (10, 29000), (11, 24500), (12, 20200), (13, 17000), (15, 15000), (17, 13200),
+         (18, 12000), (19, 10800), (20, 9800), (22, 8900), (25, 8100), (27, 7700), (30, 7150), (35, 6470), (40, 5650), (45, 5060),
+         (48, 4800), (50, 4720), (51, 4580), (52, 4400), (53, 4200), (54, 4030), (55, 3920), (60, 3840), (61, 3740), (62, 3640),
+         (63, 3555), (64, 3475), (65, 3360), (66, 3240), (67, 3120), (68, 3000), (69, 2900)]
+T_I = [(3, 42000), (5, 38500), (7, 34500), (9, 31000), (10, 27500), (11, 21500), (12, 18500), (13, 15800), (15, 13700), (18, 12000),
+       (20, 9800), (22, 9000), (25, 8500), (30, 7500), (32, 7100), (35, 6500), (38, 6000), (40, 5450), (42, 5200), (45, 4930),
+       (48, 4650), (50, 4450), (51, 4150), (52, 4050), (53, 3990), (55, 3850), (60, 3790), (61, 3745), (62, 3660), (63, 3605),
+       (64, 3535), (65, 3450), (66, 3350), (69, 3100)]
+# the main sequence: V absolute magnitude -> Teff (the same table as T_V)
+T_MV = [(-5.8, 44900), (-4.8, 37100), (-3.9, 31400), (-3.0, 26000), (-1.8, 20600), (-1.2, 17000), (-0.4, 14000), (0.5, 10700),
+        (0.99, 9700), (1.35, 8800), (2.01, 8100), (2.57, 7220), (3.37, 6550), (4.05, 6180), (4.8, 5770), (5.3, 5480), (5.78, 5270),
+        (6.5, 4830), (7.28, 4440), (8.16, 4100), (8.8, 3850), (9.64, 3660), (10.21, 3560), (11.15, 3430), (12.61, 3210),
+        (14.15, 3060), (16.32, 2810), (17.7, 2680), (19.2, 2420), (19.75, 2350)]
+# red giants: BP-RP -> Teff: the median colours of this catalogue's own K5-M7 III types at their T_III, joined to teff_bprp at 1.6;
+# the dwarfs' relation runs 200-700 K cold there (a Mira came out at 2,300 K and 1,700 R_sun)
+T_RED_GIANT = [(1.6, 4139), (1.86, 3880), (1.99, 3790), (2.13, 3710), (2.3, 3630), (2.56, 3555), (2.82, 3475), (3.2, 3360),
+               (3.52, 3240), (4.29, 3120), (5.0, 3020), (6.5, 2900)]
+CLASS_T = {"O": (28000, 60000), "B": (9300, 32500), "A": (6900, 11000), "F": (5600, 8000), "G": (4700, 6600), "K": (3600, 5700),
+           "M": (2200, 4200), "CSTAR": (2200, 4600)}     # what a Gaia class allows
+
+
+def _interp(tab, x, log=True):
+    if x <= tab[0][0]:
+        return float(tab[0][1])
+    for (a, ta), (b, tb) in zip(tab, tab[1:]):
+        if x <= b:
+            f = (x - a) / (b - a)
+            return math.exp(math.log(ta) + f * (math.log(tb) - math.log(ta))) if log else ta + f * (tb - ta)
+    return float(tab[-1][1])
+
+
+def abs_v(row):
+    return None if row[12] is None or not row[3] or row[3] <= 0 else row[12] - 5 * math.log10(100.0 / row[3])
+
+
+def ms_mv(t):
+    """The main sequence's V absolute magnitude at Teff t. Pure."""
+    return _interp([(math.log(b), a) for a, b in reversed(T_MV)], math.log(t), log=False)
+
+
+def giant_colour(bprp, mv):
+    return bprp is not None and mv is not None and bprp > 1.6 and mv < 5.0
+
+
+def teff_colour(bprp, mv=None):
+    """BP-RP -> Teff: the red giants' own relation, else teff_bprp (that of the client too). Pure."""
+    return _interp(T_RED_GIANT, bprp) if giant_colour(bprp, mv) else teff_bprp(bprp)
+
+
+TYPE_RE = re.compile(r"^(sd|[dg])?\s*([OBAFGKM])\s*(\d(?:\.\d+)?)?")
+
+
+def type_teff(sp, mv=None):
+    """Spectral type -> (Teff, has a subtype (a peculiar A star's says little), luminosity class "V" / "III" / "I", class given)
+    or None. Without a class: by the absolute magnitude. Pure."""
+    m = TYPE_RE.match(sp or "")
+    if not m or m[1] == "sd":
+        if sp and re.match(r"^m($|[^a-z])", sp):         # Gliese's "m": a red dwarf of no further type
+            return (min(_interp(T_MV, mv), 3850.0) if mv is not None else 3300.0), False, "V", True
+        m = re.match(r"^(k|g|f|a)(?:$|[^a-z])", sp or "")
+        return (_interp(T_V, "OBAFGKM".index(m[1].upper()) * 10 + 5), False, "V", True) if m else None
+    k = "OBAFGKM".index(m[2]) * 10 + float(m[3] or 5)
+    rest = sp[m.end():]
+    c = re.search(r"(IV|V|I{1,3})", rest)
+    lum = "V" if m[1] == "d" else "III" if m[1] == "g" else None if not c else {"V": "V", "IV": "III" if k >= 45 else "V", "I": "I"}.get(c[1], "III")
+    given = lum is not None
+    if not given:
+        lum = "V"
+        if mv is not None and mv < _interp([(b, ms_mv(t)) for b, t in T_V], k, log=False) - (1.5 if k >= 40 else 2.5):
+            lum = "I" if mv < -4 else "III"
+    return _interp({"V": T_V, "III": T_III, "I": T_I}[lum], k), m[3] is not None and not (18 <= k < 30 and "p" in rest), lum, given
+
+
+def white_dwarf_teff(sp):
+    """"DA5" -> 50,400 / 5 K (the type's own definition); a D without a number: 8,000 K. Pure."""
+    m = re.match(r"^D[ABCOQZX]*\s*(\d(?:\.\d+)?)?", sp or "")
+    return None if not m else 50400.0 / max(float(m[1]), 0.5) if m[1] else 8000.0
+
+
+def type_fits(row, tt, mv):
+    """Can the star be of this type? (HYG has the companion's for Dubhe, Izar, Mebsuta.) Dust only reddens, and only so much:
+    the O and B stars sit in their clouds, the others in the thin dust near the Sun; a dwarf is no supergiant, and nothing
+    but a subdwarf (HD's "B5" for the sdB star HD 149382) is far fainter than the main sequence behind that dust. Pure."""
+    t, sub, lum, given = tt
+    red = None
+    if row[5] is not None:
+        red, kpc = row[5] - colour_of(t, lum), 1.0 / max(row[3] or 1.0, 0.1)
+        if red < -0.3 or red > (min(0.25 + 6 * kpc, 1.3 + 1.2 * kpc) if t > 9500 else 0.25 + 1.2 * kpc):
+            return False
+    if mv is not None and mv - 2.4 * max(red or 0.0, 0.0) > ms_mv(t) + (2.5 if red is not None else 6.0):
+        return False
+    return not (given and lum == "V" and mv is not None and mv < ms_mv(t) - (5.0 if t > 9500 else 3.0))
+
+
+def colour_of(t, lum="V"):
+    """Teff -> BP-RP without dust (teff_colour back). Pure."""
+    lo, hi = -0.6, 5.0
+    for _ in range(40):
+        c = 0.5 * (lo + hi)
+        if teff_colour(c, 0.0 if lum != "V" else None) > t:
+            lo = c
+        else:
+            hi = c
+    return 0.5 * (lo + hi)
+
+
+def dusty_ms_teff(bprp, mv):
+    """A hot star's Teff from its colour and brightness: the main-sequence star that, behind dust (A_V = 3.1 E(B-V) = 2.4
+    E(BP-RP)), looks like this one. Pure."""
+    lo, hi = 9300.0, 45000.0
+    for _ in range(40):
+        t = math.sqrt(lo * hi)
+        if mv - 2.4 * max(bprp - colour_of(t), 0.0) < ms_mv(t):      # brighter than that star: hotter
+            lo = t
+        else:
+            hi = t
+    return math.sqrt(lo * hi)
+
+
+def settle_teff(row, hint=NO_HINT, cited=None):
+    """(Teff or None, tsrc) of a catalogue row: what it has, unless something better contradicts it. Pure; unit-tested."""
+    if cited:
+        return float(cited), 6
+    mv, sp, (cls, hs, spec, own) = abs_v(row), row[10], hint
+    if not own and mv is not None and mv > ms_mv(teff_colour(row[5], mv)) + 1.5:
+        row = row[:5] + [None] + row[6:]             # too faint for its colour, and that is a neighbour's light: no colour
+    t, src = (row[6], row[13]) if row[6] else (None, 0)
+    if t is None:
+        t = teff_colour(row[5], mv)
+        src = 2 if t else 0
+        if not t and not own and (hs or spec):
+            t, src = (hs, 4) if hs else (spec, 5)
+    tt = type_teff(sp, mv)
+    if tt and not type_fits(row, tt, mv):
+        tt = None
+    if t is None:                                                        # no colour, no GSP-Phot
+        if tt:
+            return tt[0], 3
+        wd = white_dwarf_teff(sp)
+        if wd:
+            return wd, 3
+        return (_interp(T_MV, mv), 7) if mv is not None else (None, 0)
+    off = lambda ref: abs(math.log(t / ref))
+    if tt and tt[1]:                                                     # a type with its subtype
+        if off(tt[0]) <= (0.17 if tt[0] < 7000 else 0.25 if tt[0] < 10000 else 0.38):
+            return t, src
+        if hs and abs(math.log(hs / tt[0])) < 0.25:
+            return hs, 4
+        return tt[0], 3
+    if white_dwarf_teff(sp) or (sp or "").startswith("sd"):
+        return t, src
+    if hs and off(hs) > 0.38 and cls in ("O", "B", "A"):
+        return hs, 4
+    if spec and off(spec) > 0.2 and spec < 8000 and cls not in ("O", "B"):
+        return spec, 5
+    if cls in CLASS_T and not hs and row[5] is not None:
+        lo, hi = CLASS_T[cls]
+        if t > hi * 1.1 or t < lo / 1.1:
+            if cls in ("O", "B"):
+                if row[5] is not None and mv is not None and mv < 2.5:
+                    return min(dusty_ms_teff(row[5], mv), hi), 2
+                return t, src
+            c = teff_colour(row[5], mv)
+            if c and lo / 1.1 <= c <= hi * 1.1:
+                return c, 2
+            if cls in ("M", "CSTAR") and c:
+                return min(max(c, lo), hi), 2
+    return t, src
 
 
 # ---------------------------------------------------------------- one star, one record
@@ -266,7 +483,7 @@ def hyg_unique(hyg):
 
 def match(gaia, hyg):
     """-> {hyg index: gaia index}, one to one, and {hyg index: [gaia indices within PAIR_AS]}. Pure.
-    gaia = [(row, hip, error)]. A pair of catalogue entries is one star when Gaia's own cross-match says so or the places
+    gaia = [(row, hip, error, hint)]. A pair of catalogue entries is one star when Gaia's own cross-match says so or the places
     agree, and their V do (the star's alone, or with its close neighbours' that Hipparcos saw as one)."""
     vecs = [_vec(g[0][1], g[0][2]) for g in gaia]
     near_gaia = _finder(vecs)
@@ -302,8 +519,19 @@ def match(gaia, hyg):
     return out, close
 
 
+def warm(row, hint, cited):
+    """Write the settled Teff into the row; what was derived from the old one goes."""
+    t, src = settle_teff(row, hint, cited)
+    if src == 2 and row[6] is None and not giant_colour(row[5], abs_v(row)):
+        row[13] = 2                                # (the client has this relation too)
+        return
+    if t != row[6]:
+        row[6], row[7], row[8], row[9] = _r(t, 0), None, None, None
+    row[13] = src
+
+
 def merge(gaia, hyg):
-    """Gaia {id: (row, hip, error)} + HYG stars -> list of (display, aliases, row), brightest (V) first."""
+    """Gaia {id: (row, hip, error, hint)} + HYG stars -> list of (display, aliases, row), brightest (V) first."""
     gaia = list(gaia.values())
     hyg = hyg_unique(hyg)
     pairs, close = match(gaia, hyg)
@@ -311,12 +539,13 @@ def merge(gaia, hyg):
     ghosts = set()
     second = {}                                    # the brightest unnamed companion: its star's name + " B"
     for i, j in pairs.items():                     # its V, its distance
-        row, _, err = gaia[j]
+        row, _, err = gaia[j][:3]
         h = hyg[i]
         # its colour: Gaia's BP and RP saturate on the brightest (Mizar, A2 V, came out at 6,700 K): the measured B-V there
         if h.bprp is not None and (row[5] is None or h.v < SATURATED_V):
             row[5] = _r(h.bprp, 3)
-            row[6] = h.row[6] if h.row else row[6]
+            if h.row:
+                row[6], row[13] = h.row[6], h.row[13]
         # is the light of its close neighbours in this star's V?
         mates = [k for k in close[i] if k != j and k not in owner]
         alone = row[12]
@@ -329,7 +558,7 @@ def merge(gaia, hyg):
                      and (gaia[k][0][12] or gaia[k][0][4]) < h.v + 1.0]
             ghosts.update(false)
             mates = [k for k in mates if k not in ghosts]
-        use_hip = h.plx and (row[3] is None or (h.err and err and h.err < err)) and (not h.err or h.plx > MIN_SN * h.err)
+        use_hip = h.plx and (h.cited or row[3] is None or (h.err and err and h.err < err)) and (not h.err or h.plx > MIN_SN * h.err)
         if use_hip:
             row[3], row[7], row[9] = _r(h.plx, 4), None, None      # radius and luminosity followed the other distance
         for k in mates:                            # a companion without a parallax of its own: this star's
@@ -340,7 +569,7 @@ def merge(gaia, hyg):
             second[min(mates, key=lambda k: gaia[k][0][4])] = h.disp + " B"
     hips = {h.hip for h in hyg if h.hip}
     stars = []
-    for j, (row, hip, err) in enumerate(gaia):
+    for j, (row, hip, err, *hint) in enumerate(gaia):
         h = hyg[owner[j]] if j in owner else None
         if j in ghosts or row[3] is None or row[3] < 1000.0 / max_pc(row[12]):
             continue
@@ -349,6 +578,8 @@ def merge(gaia, hyg):
         name = "Gaia DR3 %d" % row[0]
         if h:
             row[10] = h.sp
+        warm(row, hint[0] if hint else NO_HINT, h.teff if h else None)
+        if h:
             stars.append((h.disp or name, h.al + [name], row))
         elif j in second:
             stars.append((second[j], [name], row))
@@ -365,8 +596,10 @@ def merge(gaia, hyg):
                 j not in ghosts and gaia[j][0][3] and gaia[j][0][12] is not None and abs(gaia[j][0][12] - h.v) < 0.45
                 and abs(gaia[j][0][3] / h.row[3] - 1) < 0.2 for _, j in near_gaia(_vec(h.ra, h.dec), NEAR_AS)):
             continue
+        warm(h.row, NO_HINT, h.teff)
         stars.append((h.disp, h.al, h.row))
-    stars.sort(key=lambda s: (s[2][12] if s[2][12] is not None else 99))
+    # (equal V by Gaia id, then name: the archive's row order is arbitrary, and the rank is the star's index everywhere)
+    stars.sort(key=lambda s: (s[2][12] if s[2][12] is not None else 99, s[2][0], s[0]))
     if len(stars) > TOP:
         near = [s for s in stars[TOP:] if s[2][3] > 1000.0 / NEAR_PC]
         stars = stars[:TOP - len(near)] + near
@@ -411,8 +644,8 @@ def teff_bprp(c):
 def sky_record(row):
     """One 16-byte record: f32 x,y,z (pc, ICRS), i16 absolute V*100 (32767 unknown), u16 Teff K. Pure."""
     ra, dec, plx, mag, bprp, teff = row[1], row[2], row[3], row[12], row[5], row[6]
-    t = teff if teff else (teff_bprp(bprp) or 5772.0)
-    t = int(round(max(1500.0, min(65000.0, t))))
+    t = teff if teff else teff_bprp(bprp)
+    t = int(round(max(1500.0, min(65000.0, t)))) if t else 0
     if plx is None or ra is None or dec is None or plx <= 0:
         return struct.pack("<fffhH", 0.0, 0.0, 0.0, SKY_UNKNOWN, t)
     d = 1000.0 / plx
@@ -437,8 +670,49 @@ def build_sky(stars, at=0):
         tiers.append(b"".join(sky_record(s[2]) for s in stars[lo:hi]))
         lo = hi
     meta = {"at": at, "n": n, "tiers": bounds, "rec": SKY_REC,
-            "fields": "f32 x,y,z pc ICRS; i16 absmag*100 (32767 unknown); u16 teff K", "band": "V", "epoch": EPOCH}
+            "fields": "f32 x,y,z pc ICRS; i16 absmag*100 (32767 unknown); u16 teff K", "band": "V", "epoch": EPOCH,
+            "tsrc": {name: sum(1 for s in stars if s[2][13] == k) for k, name in enumerate(TSRC)}}
     return tiers, meta
+
+
+# ---------------------------------------------------------------- the gate: no star is looked at by hand, whatever the count
+BAD_SHARE = 1e-5                      # of the stars a check may find (a few odd real ones) before the feed is refused
+
+
+def star_faults(row):
+    """What no real star is, from a settled row: a list of check names. Pure; unit-tested. The engine's own laws are checked
+    on every star by the site's tools/starsweep/audit.py; this one stands before the publishing."""
+    t, mv = row[6] or teff_bprp(row[5]), abs_v(row)
+    if not t:
+        return ["teff_unknown"]
+    if not (1500 <= t <= 200000):
+        return ["teff_range"]
+    if mv is None:
+        return []
+    if not (-11 <= mv <= 25):
+        return ["absmag_range"]
+    lum = 10 ** (0.4 * (4.74 - (mv + bc_v(min(max(t, 2900.0), 50000.0)))))       # (the correction's own range)
+    r = math.sqrt(lum) * (5772.0 / t) ** 2
+    out = []
+    if r > 1600:                                                # the largest known ~1,500 R_sun
+        out.append("oversize")
+    if t < 8000 and lum > 6e5:                                  # over the Humphreys-Davidson limit (3e5, its scatter)
+        out.append("too_bright")
+    if t > 30000 and 0.45 < r < 2:                              # neither an O dwarf nor a hot subdwarf, its dust taken off
+        if r * 10 ** (0.2 * 2.4 * max((row[5] or 0.0) - colour_of(t), 0.0)) < 2:
+            out.append("hot_tiny")
+    return out
+
+
+def feed_check(stars):
+    """-> {check: (count, first names)} over every star, and the checks over the limit. Pure."""
+    found = {}
+    for s in stars:
+        for f in star_faults(s[2]):
+            n, names = found.get(f, (0, []))
+            found[f] = (n + 1, names + [s[0]] if n < 8 else names)
+    limit = max(5, int(BAD_SHARE * len(stars)))
+    return found, sorted(f for f, (n, _) in found.items() if n > limit or f.startswith("teff"))
 
 
 # ---------------------------------------------------------------- network
@@ -477,7 +751,9 @@ def votable_rows(xml):
 
 QUERY_CHUNK = (
     "SELECT g.source_id, g.ra, g.dec, g.parallax, g.parallax_error, g.phot_g_mean_mag, g.bp_rp, "
-    "a.teff_gspphot, a.radius_gspphot, a.logg_gspphot, a.radius_flame, a.lum_flame, h.original_ext_source_id AS hip "
+    "g.phot_bp_rp_excess_factor, "
+    "a.teff_gspphot, a.radius_gspphot, a.logg_gspphot, a.radius_flame, a.lum_flame, a.spectraltype_esphs, a.teff_esphs, "
+    "a.teff_gspspec, a.flags_gspspec, h.original_ext_source_id AS hip "
     "FROM gaiadr3.gaia_source AS g "
     "LEFT OUTER JOIN gaiadr3.astrophysical_parameters AS a ON a.source_id = g.source_id "
     "LEFT OUTER JOIN gaiadr3.hipparcos2_best_neighbour AS h ON h.source_id = g.source_id "
@@ -560,6 +836,10 @@ def main():
     print("V <=", {m: sum(1 for s in stars if s[2][12] is not None and s[2][12] <= m) for m in (3, 5, 6, 6.5, 7)})
     if len(stars) < MIN_ROWS:
         sys.exit("only %d stars, refusing to publish" % len(stars))
+    found, over = feed_check(stars)
+    print("checks", found or "clean")
+    if over:
+        sys.exit("impossible stars (%s), refusing to publish" % ", ".join(over))
     idx, shards = build(stars, int(time.time() * 1000))
     os.makedirs(os.path.join(OUT, "st"), exist_ok=True)
     with open(os.path.join(OUT, "index.txt.gz"), "wb") as f:
