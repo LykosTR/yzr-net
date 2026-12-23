@@ -56,16 +56,17 @@ TOP = int(os.environ.get("STARS_TOP", "1000000"))
 MIN_ROWS = int(os.environ.get("STARS_MIN", "800000"))
 MAX_PC = 3000.0
 BRIGHT_V, BRIGHT_PC = 7.5, 10000.0    # the naked-eye sky is kept whole, and the stars with a name: supergiants are seen from farther
-# naked-eye stars whose parallax no catalogue has at 3 sigma (pc): the Hipparcos double-star note (beta Phe); Davies & Beasor
-# 2020 (mu Cep); its association Cas OB5 (rho Cas); N. Smith 2006 (eta Car); interstellar Ca II, Megier et al. 2009 (HD 101205,
-# HD 202214); Gaia DR2 (R CrB = HIP 77442); parallax 0.644 mas as quoted by secondary sources (Polis = HIP 89341); the rest
-# Bailer-Jones et al. 2021, photogeometric
-DIST_PC = {"HIP 5165": 56.7, "HIP 107259": 940.0, "HIP 117863": 2810.0, "HD 93308": 2350.0, "HIP 56769": 1690.0,
+# naked-eye stars whose parallax neither Hipparcos nor DR3 has at 3 sigma (pc; where DR4 has it, DR4's holds): the Hipparcos
+# double-star note (beta Phe); its association Cas OB5 (rho Cas); N. Smith 2006 (eta Car); interstellar Ca II, Megier et al. 2009
+# (HD 101205, HD 202214); Gaia DR2 (R CrB = HIP 77442); parallax 0.644 mas as quoted by secondary sources (Polis = HIP 89341);
+# the rest Bailer-Jones et al. 2021, photogeometric
+DIST_PC = {"HIP 5165": 56.7, "HIP 117863": 2810.0, "HD 93308": 2350.0, "HIP 56769": 1690.0,
            "HIP 104642": 1032.0, "HIP 77442": 1313.0, "HIP 89341": 1553.0, "HIP 6242": 4172.0, "HIP 56201": 5506.0,
            "HIP 72000": 1951.0, "HIP 89440": 2966.0}
 # the same, over a Gaia parallax that is no help (3-4 sigma, RUWE high): the yellow hypergiants' stellar groups (arXiv
-# 2602.02449, Table 1): RW Cep (Berkeley 94), V810 Cen, HR 5171 A
-DIST_PC_OVER = {"HIP 110504": 3921.0, "HIP 57175": 2330.0, "HIP 67261": 2953.0}
+# 2602.02449, Table 1): RW Cep (Berkeley 94), V810 Cen, HR 5171 A; mu Cep by its cluster (Davies & Beasor 2020): its boiling disc is
+# wider than its parallax, DR4's 1,280 pc would make it 1,940 R_sun, larger than any star known
+DIST_PC_OVER = {"HIP 107259": 940.0, "HIP 110504": 3921.0, "HIP 57175": 2330.0, "HIP 67261": 2953.0}
 # temperatures no catalogue column has right: eta Car (its wind's photosphere, tau 2/3: Hillier et al. 2006), RW Cep (Anugu et al.
 # 2023), V810 Cen (Kienzle et al. 1998), HR 5171 A (Wittkowski et al. 2017), Sirius B (Sirius A's light in its colour: Bond et al. 2017)
 TEFF_K = {"Gl 244B": 25370, "HD 93308": 9210, "HIP 110504": 4200, "HIP 57175": 5970, "HIP 67261": 4290}
