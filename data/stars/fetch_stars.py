@@ -63,8 +63,8 @@ DIST_PC = {"HIP 5165": 56.7, "HIP 107259": 940.0, "HIP 117863": 2810.0, "HD 9330
 # 2602.02449, Table 1): RW Cep (Berkeley 94), V810 Cen, HR 5171 A
 DIST_PC_OVER = {"HIP 110504": 3921.0, "HIP 57175": 2330.0, "HIP 67261": 2953.0}
 # temperatures no catalogue column has right: eta Car (its wind's photosphere, tau 2/3: Hillier et al. 2006), RW Cep (Anugu et al.
-# 2023), V810 Cen (Kienzle et al. 1998), HR 5171 A (Wittkowski et al. 2017)
-TEFF_K = {"HD 93308": 9210, "HIP 110504": 4200, "HIP 57175": 5970, "HIP 67261": 4290}
+# 2023), V810 Cen (Kienzle et al. 1998), HR 5171 A (Wittkowski et al. 2017), Sirius B (Sirius A's light in its colour: Bond et al. 2017)
+TEFF_K = {"Gl 244B": 25370, "HD 93308": 9210, "HIP 110504": 4200, "HIP 57175": 5970, "HIP 67261": 4290}
 NEAR_PC = 25.0                        # the Sun's neighbours stay whatever their V (red dwarfs are faint in V)
 EPOCH = 2016.0                        # every position (Gaia DR3's); HYG's are J2000
 HIP2 = os.path.join(os.path.dirname(os.path.abspath(__file__)), "hip2_bright.csv.gz")
@@ -188,7 +188,7 @@ class Hyg:
         self.bprp = None if ci is None else 1.3 * ci - 0.06
         self.ra, self.dec = hyg_pos(r)
         plx, err = hip2.get(self.hip, (None, None))
-        keys = ["HIP %s" % r.get("hip"), "HD %s" % r.get("hd")]
+        keys = ["HIP %s" % r.get("hip"), "HD %s" % r.get("hd"), r.get("gl")]
         pick = lambda t: next((t[k] for k in keys if k in t), None)
         self.teff, self.cited = pick(TEFF_K), pick(DIST_PC_OVER)
         pc = self.cited or pick(DIST_PC)
@@ -311,8 +311,25 @@ def giant_colour(bprp, mv):
     return bprp is not None and mv is not None and bprp > 1.6 and mv < 5.0
 
 
+# white dwarfs: BP-RP -> Teff, medians of the 16,000 within 100 pc (hydrogen atmospheres; over 26,000 K 700 brighter ones behind
+# little dust) of Gentile Fusillo et al. 2021; helium ones differ by < 3 % under 20,000 K. The main sequence's relation is up to 23 %
+# too cool for them (40 Eri B: 13,900 K, by its spectrum 17,200)
+T_WHITE = [(-0.53, 62000), (-0.494, 42000), (-0.465, 34300), (-0.436, 30400), (-0.41, 28200), (-0.373, 26400), (-0.34, 24300), (-0.295, 21700),
+           (-0.26, 19750), (-0.216, 17800), (-0.177, 16200), (-0.124, 14700), (-0.075, 13500), (-0.022, 12400), (0.025, 11600), (0.076, 10900),
+           (0.125, 10350), (0.174, 9800), (0.226, 9280), (0.274, 8840), (0.324, 8400), (0.377, 7980), (0.428, 7620), (0.476, 7310), (0.552, 6890),
+           (0.648, 6450), (0.749, 6070), (0.851, 5720), (0.949, 5440), (1.052, 5170), (1.145, 4930), (1.245, 4710), (1.34, 4490), (1.439, 4270),
+           (1.529, 4070), (1.63, 3930), (2.0, 3300)]
+
+
+def white_colour(bprp, mv):
+    """So faint for its colour that it is a white dwarf (all of Gentile Fusillo et al.'s within 100 pc are). Pure."""
+    return bprp is not None and mv is not None and mv > 8.0 + 3.5 * bprp
+
+
 def teff_colour(bprp, mv=None):
-    """BP-RP -> Teff: the red giants' own relation, else teff_bprp (that of the client too). Pure."""
+    """BP-RP -> Teff: the white dwarfs' and the red giants' own relations, else teff_bprp (that of the client too). Pure."""
+    if white_colour(bprp, mv):
+        return _interp(T_WHITE, bprp)
     return _interp(T_RED_GIANT, bprp) if giant_colour(bprp, mv) else teff_bprp(bprp)
 
 
@@ -634,6 +651,8 @@ def settle_teff(row, hint=NO_HINT, cited=None):
     mv, sp, (cls, hs, spec, own) = abs_v(row), row[10], hint
     if not own and mv is not None and mv > ms_mv(teff_colour(row[5], mv)) + 1.5:
         row = row[:5] + [None] + row[6:]             # too faint for its colour, and that is a neighbour's light: no colour
+    if white_colour(row[5], mv) and (not sp or sp.startswith("D")):          # (no library of GSP-Phot's or ESP-HS's has white dwarfs)
+        return teff_colour(row[5], mv), 2
     t, src = (row[6], row[13]) if row[6] else (None, 0)
     if t is None:
         t = teff_colour(row[5], mv)
@@ -798,7 +817,8 @@ def warm(row, hint, cited):
         slip = 0.03 if said[2] == "I" and said[0] < 4500 else 0.07 if said[2] == "I" and said[0] < 7000 else 0.12 if said[0] < 5500 else 0.10 if said[0] < 7000 else 0.15 if said[0] < 10000 else 0.25
         if off > abs(math.log(t1 / said[0])) and off > slip:
             t, src = said[0], 3
-    if src == 2 and row[6] is None and t == teff_colour(row[5], abs_v(row)) and row[5] >= T_HOT[-1][0] and not giant_colour(row[5], abs_v(row)):
+    if src == 2 and row[6] is None and t == teff_colour(row[5], abs_v(row)) and row[5] >= T_HOT[-1][0] and not (
+            giant_colour(row[5], abs_v(row)) or white_colour(row[5], abs_v(row))):
         row[13] = 2                                # (the client has this relation too)
         return
     if t != row[6]:
