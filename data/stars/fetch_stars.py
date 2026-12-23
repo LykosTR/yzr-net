@@ -5,11 +5,15 @@ Sources
     radius, FLAME radius / luminosity, Hipparcos cross-match.
     Selection: parallax_over_error > 10, parallax > 0.333 mas (closer than ~3 kpc), G < 11.5, fetched in 192 HEALPix sky
     chunks (source_id ranges; a chunk the server cancels or cuts short is split 4 ways); plus every star of G < 7.5 whatever
-    its parallax (the naked-eye sky). Merged, cut to the TOP brightest in V (stars within NEAR_PC always stay).
+    its parallax (the naked-eye sky). Merged, cut to the TOP brightest in V (stars within NEAR_PC and the Gliese catalogue's always stay).
   * HYG v4.1 (Hipparcos + Yale + Gliese, CC BY-SA 4.0): proper names, Bayer / Flamsteed / HD / HR / Gliese
     designations, spectral types, measured V magnitudes, and the brightest stars Gaia saturates on (Sirius, Vega, ...).
   * hip2_bright.csv.gz: parallaxes + errors of Hipparcos, the New Reduction (van Leeuwen 2007; ESA archive table
     public.hipparcos_newreduction, hp_mag < 8; a finished catalogue, so kept here): HYG carries no errors.
+  * dr4.bin.gz: the parallaxes of Gaia DR4 (2026-12) and their errors, for the stars of this feed that it measures better than DR3
+    (tools/stars/feed_dr4.py says which, and the format), by DR3 source id; the error times 3 where Gaia's fit is poor.
+  * dr4_hyg.csv.gz: HYG's stars DR3 has no usable row for, as DR4 has them (place, parallax, colour: the Gliese catalogue's places
+    are up to an arcminute off), and the own V of the stars whose Hipparcos V holds a close neighbour's light.
   * dust_column.bin.gz: all the dust along each line of sight (Schlegel, Finkbeiner & Davis 1998, E(B-V) x 2.742: Schlafly &
     Finkbeiner 2011), the largest A_V of each 1 deg cell: uint16 little-endian A_V * 100, 180 rows (galactic latitude from +89.5
     down) x 360 columns (longitude from 0.5 up). No star stands behind more dust than its sight line holds.
@@ -17,7 +21,7 @@ Sources
     (tools/dust, tools/stars/feed_dust.py), from Edenhofer et al. 2024, Vergely et al. 2022, Marshall et al. 2006 and the
     total columns, on the scale of 5.4 M stars with spectra.
 One star = one record: HYG and Gaia are matched one to one by position at epoch 2016.0 and brightness (Gaia's own Hipparcos
-cross-match misses ~1,500 naked-eye stars); of two parallaxes the one with the smaller error is kept.
+cross-match misses ~1,500 naked-eye stars); of the parallaxes (DR3, DR4, Hipparcos) the one with the smallest error is kept.
 Brightness = Johnson V: HYG's measured V, else from G and BP-RP (Gaia DR3 documentation, Table 5.9).
 
 Output (data/stars/out)
@@ -51,7 +55,7 @@ HYG = "https://raw.githubusercontent.com/astronexus/HYG-Database/main/hyg/CURREN
 TOP = int(os.environ.get("STARS_TOP", "1000000"))
 MIN_ROWS = int(os.environ.get("STARS_MIN", "800000"))
 MAX_PC = 3000.0
-BRIGHT_V, BRIGHT_PC = 7.5, 10000.0    # the naked-eye sky is kept whole: its supergiants are seen from farther
+BRIGHT_V, BRIGHT_PC = 7.5, 10000.0    # the naked-eye sky is kept whole, and the stars with a name: supergiants are seen from farther
 # naked-eye stars whose parallax no catalogue has at 3 sigma (pc): the Hipparcos double-star note (beta Phe); Davies & Beasor
 # 2020 (mu Cep); its association Cas OB5 (rho Cas); N. Smith 2006 (eta Car); interstellar Ca II, Megier et al. 2009 (HD 101205,
 # HD 202214); Gaia DR2 (R CrB = HIP 77442); parallax 0.644 mas as quoted by secondary sources (Polis = HIP 89341); the rest
@@ -66,9 +70,12 @@ DIST_PC_OVER = {"HIP 110504": 3921.0, "HIP 57175": 2330.0, "HIP 67261": 2953.0}
 # 2023), V810 Cen (Kienzle et al. 1998), HR 5171 A (Wittkowski et al. 2017), Sirius B (Sirius A's light in its colour: Bond et al. 2017)
 TEFF_K = {"Gl 244B": 25370, "HD 93308": 9210, "HIP 110504": 4200, "HIP 57175": 5970, "HIP 67261": 4290}
 NEAR_PC = 25.0                        # the Sun's neighbours stay whatever their V (red dwarfs are faint in V)
+GLIESE = re.compile(r"(Gl|GJ|NN|Wo) \d")  # the names of the near stars' catalogue: they stay too, though some prove to be farther
 EPOCH = 2016.0                        # every position (Gaia DR3's); HYG's are J2000
 HIP2 = os.path.join(os.path.dirname(os.path.abspath(__file__)), "hip2_bright.csv.gz")
 DUST = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dust_column.bin.gz")
+DR4 = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dr4.bin.gz")
+DR4_HYG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dr4_hyg.csv.gz")
 DUST3D = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dust_map.bin.gz")
 SHARD = 1000
 ROW_FIELDS = ["id", "ra", "dec", "plx", "mag", "bprp", "teff", "R", "logg", "L", "sp", "src", "v", "tsrc", "av"]
@@ -119,11 +126,20 @@ def hyg_names(r):
     return disp, al
 
 
+# B-V -> Teff up to the Sun's: Pecaut & Mamajek 2013 (v2022.04.16). (Ballesteros' formula is a black body's: 13,600 K for a B2.5 of 18,500)
+T_BV = [(-0.312, 33300), (-0.301, 31400), (-0.289, 29000), (-0.278, 26000), (-0.252, 24500), (-0.215, 20600), (-0.198, 18500), (-0.178, 17000),
+        (-0.165, 16400), (-0.156, 15700), (-0.14, 14500), (-0.128, 14000), (-0.109, 12300), (-0.07, 10700), (-0.05, 10400), (0.0, 9700), (0.035, 9300),
+        (0.07, 8800), (0.1, 8600), (0.14, 8250), (0.16, 8100), (0.21, 7760), (0.25, 7590), (0.295, 7220), (0.33, 7020), (0.37, 6820), (0.41, 6670),
+        (0.44, 6550), (0.5, 6280), (0.56, 6050), (0.65, 5778)]
+
+
 def bv_teff(bv):
-    """Ballesteros (2012) B-V -> Teff (K)."""
+    """B-V -> Teff (K): the standard stars' (T_BV), redder than the Sun Ballesteros (2012)."""
     if bv is None:
         return None
-    bv = max(-0.35, min(2.2, bv))
+    if bv <= T_BV[-1][0]:
+        return _interp(T_BV, bv)
+    bv = min(2.2, bv)
     return 4600.0 * (1.0 / (0.92 * bv + 1.7) + 1.0 / (0.92 * bv + 0.62))
 
 
@@ -157,13 +173,13 @@ def max_pc(v):
 
 
 def hyg_row(r, plx=None):
-    """HYG record -> catalogue row (src 1) or None when it has no usable distance (plx: one for a star HYG has none of)."""
-    d = _f(r.get("dist"))
+    """HYG record -> catalogue row (src 1) or None when it has no usable distance (plx: one for a star HYG has none of: a good one)."""
+    d, far = _f(r.get("dist")), None
     if (not d or d <= 0 or d >= 100000) and plx and plx > 0:
-        d = 1000.0 / plx
+        d, far = 1000.0 / plx, BRIGHT_PC
         r = dict(r, absmag="" if _f(r.get("mag")) is None else repr(_f(r["mag"]) - 5 * math.log10(d / 10)))
     mag, absmag, ci = _f(r.get("mag")), _f(r.get("absmag")), _f(r.get("ci"))
-    if not d or d <= 0 or d >= 100000 or d > max_pc(mag):
+    if not d or d <= 0 or d >= 100000 or d > (far or max_pc(mag)):
         return None
     teff = bv_teff(ci)
     L = R = None
@@ -178,16 +194,27 @@ def hyg_row(r, plx=None):
 
 class Hyg:
     """One HYG star. row = None: no usable distance. cited: its distance is a paper's, over every parallax."""
-    __slots__ = ("disp", "al", "sp", "hip", "v", "bprp", "ra", "dec", "plx", "err", "row", "cited", "teff")
+    __slots__ = ("disp", "al", "sp", "hip", "v", "bprp", "ra", "dec", "plx", "err", "row", "cited", "teff", "own")
 
-    def __init__(self, r, hip2):
+    def __init__(self, r, hip2, new=None):
         self.disp, self.al = hyg_names(r)
         self.sp = r.get("spect") or None
         self.hip = int(r["hip"]) if r.get("hip") else None
-        self.v, ci = _f(r.get("mag")), _f(r.get("ci"))
-        self.bprp = None if ci is None else 1.3 * ci - 0.06
-        self.ra, self.dec = hyg_pos(r)
         plx, err = hip2.get(self.hip, (None, None))
+        colour = None
+        if new:                                    # DR4's place, colour (saturated on the brightest) and, if better, parallax
+            self.own = _f(new["v"])
+            if new["ra"]:
+                r = dict(r, ra=repr(_f(new["ra"]) / 15.0), dec=new["dec"], pmra="", pmdec="")
+                if _f(new["plx"]) and _f(new["plx"]) > MIN_SN * _f(new["e_plx"]) and (err is None or _f(new["e_plx"]) < err):
+                    plx, err, r["dist"] = _f(new["plx"]), _f(new["e_plx"]), ""
+                if (_f(r.get("mag")) or 0.0) >= SATURATED_V:
+                    colour = _f(new["bp_rp"])
+        else:
+            self.own = None
+        self.v, ci = _f(r.get("mag")), _f(r.get("ci"))
+        self.bprp = colour if colour is not None else None if ci is None else 1.3 * ci - 0.06
+        self.ra, self.dec = hyg_pos(r)
         keys = ["HIP %s" % r.get("hip"), "HD %s" % r.get("hd"), r.get("gl")]
         pick = lambda t: next((t[k] for k in keys if k in t), None)
         self.teff, self.cited = pick(TEFF_K), pick(DIST_PC_OVER)
@@ -197,6 +224,8 @@ class Hyg:
         if pc:
             plx, err = 1000.0 / pc, 0.0
         self.row = hyg_row(r, plx if plx and plx > MIN_SN * err else None)
+        if self.row and colour is not None:        # (its temperature: settle_teff, from this colour)
+            self.row[5:10], self.row[13] = [_r(colour, 3), None, None, None, None], 0
         self.plx, self.err = (plx, err or None) if plx else (self.row[3] if self.row else None, None)
 
 
@@ -206,18 +235,38 @@ def load_hip2(path=HIP2):
         return {int(r["hip"]): (float(r["plx"]), float(r["e_plx"])) for r in csv.DictReader(f)}
 
 
-def load_hyg(text, hip2=None):
+def load_dr4(path=DR4):
+    """DR3 source id -> (parallax, error) mas of Gaia DR4, zero point taken off."""
+    with gzip.open(path, "rb") as f:
+        b = f.read()
+    n = struct.unpack_from("<I", b)[0]
+    d = [b[4 + n * k:4 + n * (k + 1)] for k in range(12)]
+    out, sid = {}, 0
+    err = [0.005 * 1.035 ** k for k in range(256)]
+    for d0, d1, d2, d3, d4, d5, d6, d7, p0, p1, p2, e in zip(*d):
+        sid += d0 | d1 << 8 | d2 << 16 | d3 << 24 | d4 << 32 | d5 << 40 | d6 << 48 | d7 << 56
+        out[sid] = (0.001 * math.exp((p0 | p1 << 8 | p2 << 16) / 1e6), err[e])
+    return out
+
+
+def load_own(path=DR4_HYG):
+    """HYG id -> its line of dr4_hyg.csv.gz."""
+    with gzip.open(path, "rt") as f:
+        return {r["hyg"]: r for r in csv.DictReader(f)}
+
+
+def load_hyg(text, hip2=None, own=None):
     """-> every HYG star but the Sun."""
-    return [Hyg(r, hip2 or {}) for r in csv.DictReader(io.StringIO(text)) if r.get("id") != "0"]
+    return [Hyg(r, hip2 or {}, (own or {}).get(r.get("id"))) for r in csv.DictReader(io.StringIO(text)) if r.get("id") != "0"]
 
 
 # ---------------------------------------------------------------- Gaia
 MIN_SN = 3.0                          # a bright star's parallax over its error: below, it gives no distance
 
 
-def parse_gaia(records):
+def parse_gaia(records, dr4=None):
     """Gaia records (dicts, or CSV text) -> {source id: (row, hip or None, parallax error or None, hint)}. A row whose
-    parallax is None had no usable one; hint = its other temperatures (gaia_hint). Pure; unit-tested."""
+    parallax is None had no usable one; hint = its other temperatures (gaia_hint). dr4: load_dr4()'s. Pure; unit-tested."""
     out = {}
     if isinstance(records, str):
         records = csv.DictReader(io.StringIO(records))
@@ -229,10 +278,15 @@ def parse_gaia(records):
         hip, c, err = _f(r.get("hip")), _f(r["bp_rp"]), _f(r.get("parallax_error"))
         if plx is not None and (plx <= 0 or (err and plx < MIN_SN * err)):
             plx = None
+        lum, new = _f(r["lum_flame"]), (dr4 or {}).get(int(r["source_id"]))
+        if new:                                    # (the radius and the luminosity were made with DR3's)
+            far = plx / new[0] if plx else None
+            rad, lum = rad and far and rad * far, lum and far and lum * far * far
+            plx, err = new
         v = None if c is None else g + v_minus_g(c)
         out[int(r["source_id"])] = ([int(r["source_id"]), _r(ra, 6), _r(dec, 6), _r(plx, 4), _r(g, 3), _r(c, 3),
                                      _r(_f(r["teff_gspphot"]), 0), _r(rad, 3), _r(_f(r["logg_gspphot"]), 2),
-                                     _r(_f(r["lum_flame"]), 4), None, 0, _r(v, 3), 1 if _f(r["teff_gspphot"]) else 0, 0.0],
+                                     _r(lum, 4), None, 0, _r(v, 3), 1 if _f(r["teff_gspphot"]) else 0, 0.0],
                                     int(hip) if hip else None, err, gaia_hint(r))
     return out
 
@@ -355,6 +409,19 @@ def type_teff(sp, mv=None):
         if mv is not None and mv < _interp([(b, ms_mv(t)) for b, t in T_V], k, log=False) - (1.5 if k >= 40 else 2.5):
             lum = "I" if mv < -4 else "III"
     return _interp({"V": T_V, "III": T_III, "I": T_I}[lum], k), m[3] is not None and not (18 <= k < 30 and "p" in rest), lum, given
+
+
+HOT_TYPE = 17000.0
+
+
+def bv_type_teff(row, tt):
+    """A hot star with a type whose colour is a measured B-V (the brightest: Gaia's saturate): two parts the type's Teff, one part that
+    of the B-V behind the map's dust; from HOT_TYPE on the type's alone. Against the published Teffs of 977 such stars (PASTEL, Zorec et al. 2009)
+    rms 9 %, the type alone 9 %, the colour alone 20 %. Pure."""
+    if tt[0] >= HOT_TYPE:
+        return tt[0]
+    dust = dust_at(row[1], row[2], row[3]) if row[3] < 1000.0 / DUST_FREE_PC else 0.0
+    return math.exp((2.0 * math.log(tt[0]) + math.log(bv_teff((row[5] + 0.06) / 1.3 - dust / 3.1))) / 3.0)
 
 
 def white_dwarf_teff(sp):
@@ -671,6 +738,8 @@ def settle_teff(row, hint=NO_HINT, cited=None):
         return (_interp(T_MV, mv), 7) if mv is not None else (None, 0)
     off = lambda ref: abs(math.log(t / ref))
     if tt and tt[1]:                                                     # a type with its subtype
+        if src == 2 and tt[0] > 9300 and mv is not None and (not row[0] or row[12] < SATURATED_V):
+            return bv_type_teff(row, tt), 3
         if off(tt[0]) <= (0.17 if tt[0] < 7000 else 0.25 if tt[0] < 10000 else 0.38):
             return (tt[0], 3) if src == 2 and colour_misleads(row, tt) else (t, src)
         if hs and abs(math.log(hs / tt[0])) < 0.25:
@@ -847,7 +916,9 @@ def merge(gaia, hyg):
         mates = [k for k in close[i] if k != j and k not in owner]
         alone = row[12]
         lit = [gaia[k][0][12] for k in close[i] if k != j and gaia[k][0][12] is not None]
-        if not (alone is not None and lit and abs(_sum_mag([alone] + lit) - h.v) < abs(alone - h.v)):
+        if h.own is not None:                      # (yes, DR4 says: the light of the others taken off)
+            row[12] = _r(h.own, 3)
+        elif not (alone is not None and lit and abs(_sum_mag([alone] + lit) - h.v) < abs(alone - h.v)):
             row[12] = h.v
             # a neighbour this bright and this close would have been in Hipparcos' V: Gaia's double record of one star
             v0 = _vec(row[1], row[2])
@@ -868,7 +939,7 @@ def merge(gaia, hyg):
     stars = []
     for j, (row, hip, err, *hint) in enumerate(gaia):
         h = hyg[owner[j]] if j in owner else None
-        if j in ghosts or row[3] is None or row[3] < 1000.0 / max_pc(row[12]):
+        if j in ghosts or row[3] is None or row[3] < 1000.0 / (BRIGHT_PC if h else max_pc(row[12])):
             continue
         if row[12] is None:                        # no colour: a Sun-like star's
             row[12] = _r(row[4] + v_minus_g(0.82), 3)
@@ -893,12 +964,15 @@ def merge(gaia, hyg):
                 j not in ghosts and gaia[j][0][3] and gaia[j][0][12] is not None and abs(gaia[j][0][12] - h.v) < 0.45
                 and abs(gaia[j][0][3] / h.row[3] - 1) < 0.2 for _, j in near_gaia(_vec(h.ra, h.dec), NEAR_AS)):
             continue
+        if h.own is not None:
+            h.row[4] = h.row[12] = _r(h.own, 3)
+            h.row[7] = h.row[9] = None
         warm(h.row, NO_HINT, h.teff)
         stars.append((h.disp, h.al, h.row))
     # (equal V by Gaia id, then name: the archive's row order is arbitrary, and the rank is the star's index everywhere)
     stars.sort(key=lambda s: (s[2][12] if s[2][12] is not None else 99, s[2][0], s[0]))
     if len(stars) > TOP:
-        near = [s for s in stars[TOP:] if s[2][3] > 1000.0 / NEAR_PC]
+        near = [s for s in stars[TOP:] if s[2][3] > 1000.0 / NEAR_PC or GLIESE.match(s[0]) or any(map(GLIESE.match, s[1]))]
         stars = stars[:TOP - len(near)] + near
     return stars
 
@@ -1136,8 +1210,8 @@ def main():
     hy = http(urllib.request.Request(HYG, headers=UA), 300)
     if not hy:
         sys.exit("HYG download failed")
-    hyg = load_hyg(hy.decode("utf-8", "replace"), load_hip2())
-    gaia = parse_gaia(fetch_gaia())
+    hyg = load_hyg(hy.decode("utf-8", "replace"), load_hip2(), load_own())
+    gaia = parse_gaia(fetch_gaia(), load_dr4())
     stars = merge(gaia, hyg)
     print("gaia rows", len(gaia), "hyg", len(hyg), "merged", len(stars))
     print("V <=", {m: sum(1 for s in stars if s[2][12] is not None and s[2][12] <= m) for m in (3, 5, 6, 6.5, 7)})
