@@ -66,7 +66,10 @@ DIST_PC = {"HIP 5165": 56.7, "HIP 117863": 2810.0, "HD 93308": 2350.0, "HIP 5676
 # the same, over a Gaia parallax that is no help (3-4 sigma, RUWE high): the yellow hypergiants' stellar groups (arXiv
 # 2602.02449, Table 1): RW Cep (Berkeley 94), V810 Cen, HR 5171 A; mu Cep by its cluster (Davies & Beasor 2020): its boiling disc is
 # wider than its parallax, DR4's 1,280 pc would make it 1,940 R_sun, larger than any star known
-DIST_PC_OVER = {"HIP 107259": 940.0, "HIP 110504": 3921.0, "HIP 57175": 2330.0, "HIP 67261": 2953.0}
+# Then DR4's fits of stars too close to another one, which no star of their type can be at: 103 Tau and HD 192685 (DR3's parallaxes),
+# HD 104747 (Hipparcos; DR4 has it at 2.8 pc), HD 52721 (its companion's DR4 parallax, the distance of its cluster CMa R1)
+DIST_PC_OVER = {"HIP 107259": 940.0, "HIP 110504": 3921.0, "HIP 57175": 2330.0, "HIP 67261": 2953.0,
+                "HD 32990": 474.0, "HD 192685": 176.0, "HD 104747": 46.0, "HD 52721": 1167.0}
 # temperatures no catalogue column has right: eta Car (its wind's photosphere, tau 2/3: Hillier et al. 2006), RW Cep (Anugu et al.
 # 2023), V810 Cen (Kienzle et al. 1998), HR 5171 A (Wittkowski et al. 2017), Sirius B (Sirius A's light in its colour: Bond et al. 2017)
 TEFF_K = {"Gl 244B": 25370, "HD 93308": 9210, "HIP 110504": 4200, "HIP 57175": 5970, "HIP 67261": 4290}
