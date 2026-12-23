@@ -13,6 +13,9 @@ Sources
   * dust_column.bin.gz: all the dust along each line of sight (Schlegel, Finkbeiner & Davis 1998, E(B-V) x 2.742: Schlafly &
     Finkbeiner 2011), the largest A_V of each 1 deg cell: uint16 little-endian A_V * 100, 180 rows (galactic latitude from +89.5
     down) x 360 columns (longitude from 0.5 up). No star stands behind more dust than its sight line holds.
+  * dust_map.bin.gz: the dust in front of a star, A_V by direction (nside 128) and distance (43 to 5.2 kpc): the site's own map
+    (tools/dust, tools/stars/feed_dust.py), from Edenhofer et al. 2024, Vergely et al. 2022, Marshall et al. 2006 and the
+    total columns, on the scale of 5.4 M stars with spectra.
 One star = one record: HYG and Gaia are matched one to one by position at epoch 2016.0 and brightness (Gaia's own Hipparcos
 cross-match misses ~1,500 naked-eye stars); of two parallaxes the one with the smaller error is kept.
 Brightness = Johnson V: HYG's measured V, else from G and BP-RP (Gaia DR3 documentation, Table 5.9).
@@ -28,11 +31,12 @@ Missing radius / luminosity are left null, Teff where the client's own colour re
 Teff: GSP-Phot's (else the colour's), unless the star's spectral type, Gaia's ESP-HS class / hot-star Teff or its GSP-Spec
 contradict it (settle_teff): GSP-Phot takes M giants for dusty B stars, and Be stars for O stars. One that needs more dust than
 there is becomes the colour's behind that dust (less_dust): GSP-Phot makes many bright red giants 300-700 K too warm.
+Then the dust map (with_dust): a Teff that was only the colour's is the colour's behind the map's dust; GSP-Phot's and the map's
+dust, each with its error, are brought together in one Teff and A_V that give the colour seen.
   sky/0.bin, 1.bin, 2.bin  point cloud of every star, rank order (ranks 0..49999, 50000..249999, 250000..end), 16-byte
                 little-endian records, record i == rank i: float32 x, y, z (parsec, ICRS cartesian from ra/dec/parallax),
                 int16 absolute V magnitude*100 (clamped +-3000; 32767 = unknown: null mag or parallax <= 0, then x=y=z=0 if parallax unusable), uint16 Teff K (row Teff, else from BP-RP; 0 = unknown)
-  sky/av.bin    the dust of every star, rank order: uint16 little-endian A_V * 100 (0 = none, or not measurable: its Teff is
-                its colour's own). absolute V in the records above holds this dust; without it: that - A_V
+  sky/av.bin    the dust of every star, rank order: uint16 little-endian A_V * 100 (0 = none). absolute V in the records above holds this dust; without it: that - A_V
   sky/meta.json {"at", "n", "tiers": cumulative ends [50000, 250000, n], "rec": 16, "fields", "band": "V", "epoch": 2016.0,
                 "av": the dust file's format, "tsrc": {source: stars}, "dusty": stars with A_V > 0}"""
 import csv, functools, gzip, io, json, math, os, re, struct, sys, time, urllib.parse, urllib.request
@@ -65,6 +69,7 @@ NEAR_PC = 25.0                        # the Sun's neighbours stay whatever their
 EPOCH = 2016.0                        # every position (Gaia DR3's); HYG's are J2000
 HIP2 = os.path.join(os.path.dirname(os.path.abspath(__file__)), "hip2_bright.csv.gz")
 DUST = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dust_column.bin.gz")
+DUST3D = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dust_map.bin.gz")
 SHARD = 1000
 ROW_FIELDS = ["id", "ra", "dec", "plx", "mag", "bprp", "teff", "R", "logg", "L", "sp", "src", "v", "tsrc", "av"]
 TSRC = ["unknown", "gsp-phot", "colour", "spectral type", "esp-hs", "gsp-spec", "paper", "brightness", "colour, dust map"]   # tsrc = the index
@@ -360,7 +365,8 @@ def av_of(e, t):
 LUM_HOT = 1.5e6                       # L_sun: the most luminous O stars of the Galaxy
 # by Teff the most luminous giants (the AGB's end, M_bol -7.1: Paczynski 1971; no supergiant is cooler than ~3,450 K: Levesque et
 # al. 2005), red supergiants (log L 5.5: Davies, Crowther & Beasor 2018) and yellow hypergiants
-LUM_COOL = [(3350, 5.6e4), (3450, 3.2e5), (4000, 3.2e5), (5000, 5e5)]
+# (at 3,450 K log L 5.45: no star over 1,500 R_sun is known)
+LUM_COOL = [(3350, 5.6e4), (3450, 2.85e5), (3600, 3.2e5), (4000, 3.2e5), (5000, 5e5)]
 
 
 def light_of(mv, t):
@@ -374,13 +380,70 @@ def dust_map():
         return struct.unpack("<64800H", f.read())
 
 
+def _galactic(ra, dec):
+    x, y, z = _vec(ra, dec)
+    return (-0.0548755604 * x - 0.8734370902 * y - 0.4838350155 * z, 0.4941094279 * x - 0.4448296300 * y + 0.7469822445 * z,
+            -0.8676661490 * x - 0.1980763734 * y + 0.4559837762 * z)
+
+
+def pix_nest(order, x, y, z):
+    """The nested HEALPix pixel of a unit vector (Gorski et al. 2005). Pure."""
+    ns = 1 << order
+    tt = (math.atan2(y, x) % (2 * math.pi)) / (0.5 * math.pi)
+    if abs(z) <= 2.0 / 3.0:
+        t1, t2 = ns * (0.5 + tt), ns * z * 0.75
+        jp, jm = math.floor(t1 - t2), math.floor(t1 + t2)
+        ifp, ifm = jp >> order, jm >> order
+        face = (ifp | 4) if ifp == ifm else ifp if ifp < ifm else ifm + 8
+        ix, iy = jm & (ns - 1), ns - (jp & (ns - 1)) - 1
+    else:
+        nt = min(3, int(tt))
+        tp, tmp = tt - nt, ns * math.sqrt(3 * (1 - abs(z)))
+        jp, jm = min(int(tp * tmp), ns - 1), min(int((1 - tp) * tmp), ns - 1)
+        face, ix, iy = (nt, ns - jm - 1, ns - jp - 1) if z > 0 else (nt + 8, jp, jm)
+    out = 0
+    for b in range(order):
+        out |= ((ix >> b) & 1) << (2 * b) | ((iy >> b) & 1) << (2 * b + 1)
+    return (face << (2 * order)) + out
+
+
+@functools.lru_cache(maxsize=1)
+def dust_map3():
+    """(order, ln distances, low bytes, high bytes) of dust_map.bin.gz"""
+    with gzip.open(DUST3D) as f:
+        raw = f.read()
+    order, n = raw[0], raw[1]
+    pc = struct.unpack_from("<%df" % n, raw, 2)
+    size, at = n * 12 * 4 ** order, 2 + 4 * n
+    return order, [math.log(v) for v in pc], raw[at:at + size], raw[at + size:at + 2 * size]
+
+
+@functools.lru_cache(maxsize=1 << 16)
+def _dust_line(pix):
+    order, le, lo, hi = dust_map3()
+    out, a = [], 0
+    for k in range(pix, len(lo), 12 * 4 ** order):
+        a += lo[k] + 256 * hi[k]
+        out.append(a / 200.0)
+    return out
+
+
+def dust_at(ra, dec, plx):
+    """A_V of the dust between the Sun and this place, by the 3D map."""
+    order, le, _, _ = dust_map3()
+    line = _dust_line(pix_nest(order, *_galactic(ra, dec)))
+    x = (math.log(1000.0 / plx) - le[0]) / (le[1] - le[0])
+    if x <= 0:
+        return line[0] * 1000.0 / plx / math.exp(le[0])
+    j = min(int(x), len(le) - 2)
+    return line[j] + (line[j + 1] - line[j]) * min(x - j, 1.0)
+
+
 def most_av(ra, dec):
     """The most A_V a star in this direction can have: all the dust of its sight line (the largest of the 1 deg cell, the map's
     errors on top)."""
-    x, y, z = _vec(ra, dec)
-    l = math.degrees(math.atan2(0.4941094279 * x - 0.4448296300 * y + 0.7469822445 * z,
-                                -0.0548755604 * x - 0.8734370902 * y - 0.4838350155 * z)) % 360.0
-    b = math.degrees(math.asin(max(-1.0, min(1.0, -0.8676661490 * x - 0.1980763734 * y + 0.4559837762 * z))))
+    x, y, z = _galactic(ra, dec)
+    l, b = math.degrees(math.atan2(y, x)) % 360.0, math.degrees(math.asin(max(-1.0, min(1.0, z))))
     return 1.2 * dust_map()[min(int(90.0 - b), 179) * 360 + int(l) % 360] / 100.0 + 0.1
 
 
@@ -406,6 +469,77 @@ def less_dust(row, t, src, slack=0.0):
     for _ in range(3):
         t2 = teff_colour(c - most / _interp(AV_PER_E, t2), mv)
     return (t2, 8) if t2 < t else (t, src)
+
+
+def excess_of(a, t):
+    """av_of back: A_V -> E(BP-RP) of a star of this Teff. Pure."""
+    if a <= 0:
+        return 0.0
+    k = AV_BEND[t > 5500]
+    r = a / (1.0 + k * a)
+    return (r if r <= 12.0 else a * (1.0 - 12.0 * k)) / _interp(AV_PER_E, t)
+
+
+def error_t(t):
+    """GSP-Phot's error in ln Teff, against the spectra of 550,000 stars and the types of 31,000 hot ones"""
+    return 0.035 if t < 8000 else 0.06 if t < 15000 else 0.10
+
+
+def solve_dust(c, a0, t0, mv):
+    """The likeliest (Teff, A_V, chi2) of a star of the colour c whose Teff is t0 (its error: error_t) behind the map's dust a0
+    (0.06 mag and 13 %). The site's tools/stars/solve.py has the same law for two billion stars. Pure."""
+    lum = "III" if mv is not None and mv < 5.0 else "V"
+    col = lambda lt: colour_of(5.0 * round(math.exp(lt) / 5.0), lum)            # (cached)
+    st, sa = error_t(t0), math.hypot(0.06, 0.13 * a0)
+    l0 = lt = math.log(t0)
+    a, x2 = a0, 0.0
+    for k in range(3):
+        t = math.exp(lt)
+        b = max((col(lt - 0.02) - col(lt + 0.02)) / 0.04, 0.05)
+        e = (excess_of(a + 0.05, t) - excess_of(max(a - 0.05, 0.0), t)) / (0.05 + min(a, 0.05))
+        r = c - col(lt) - excess_of(a, t) - b * (lt - l0) + e * (a - a0)
+        s = (b * st) ** 2 + (e * sa) ** 2 + 0.0008
+        if k == 0:
+            x2 = r * r / s
+        lt, a = l0 - b * st * st * r / s, max(a0 + e * sa * sa * r / s, 0.0)
+    return math.exp(lt), a, x2
+
+
+def bright_enough(c, mv, t, slack=0.7):
+    """Has a star of this colour and absolute V, behind the dust that Teff t asks for, the light of a main-sequence star of t (0.7 mag:
+    the zero-age one)? Pure."""
+    return mv - av_of(c - colour_of(t), t) <= ms_mv(t) + slack
+
+
+def with_dust(row, t, src):
+    """(Teff, tsrc) once more, with the 3D map's dust: a colour's own Teff (2, 8) becomes the colour's behind that dust (8), GSP-Phot's
+    (1) and the dust, each with its error, become the pair that gives the colour seen. More than 4 sigma apart: a cool star's Teff
+    is the wrong one (against spectra 15 % too warm there), a hot star may have a cloud of its own: it keeps its Teff. The map's
+    error is much for a hot star's colour: it is no hotter than the main sequence's faint edge at its brightness. Not for white
+    dwarfs, carbon stars and inside the Local Bubble. Unit-tested."""
+    c, mv = row[5], abs_v(row)
+    if not t or c is None or mv is None or src not in (1, 2, 8) or row[3] >= 1000.0 / DUST_FREE_PC or mv > 8.0 + 3.5 * c or (
+            c > 1.4 and CARBON.match(row[10] or "")):
+        return t, src
+    a = dust_at(row[1], row[2], row[3])
+    if src == 1:
+        t2, _, x2 = solve_dust(c, a, t, mv)
+        if x2 <= 16.0:
+            return t2, 1
+        if t > 8000 or excess_of(a, t) > c - colour_of(t, "III" if mv < 5.0 else "V"):
+            return t, 1
+    if src == 2 and abs(t - teff_colour(c, mv)) > 1.0:                      # (dusty_ms_teff's, a class's limit)
+        return t, src
+    t2 = t
+    for _ in range(4):
+        t2 = teff_colour(c - excess_of(a, t2), mv)
+    if t2 > 9300 and not bright_enough(c, mv, t2):
+        lo, hi = teff_colour(c, mv), t2
+        for _ in range(20):
+            m = math.sqrt(lo * hi)
+            lo, hi = (m, hi) if bright_enough(c, mv, m) else (lo, m)
+        t2 = lo
+    return t2, 8
 
 
 def max_excess(t, plx):
@@ -525,7 +659,9 @@ def settle_teff(row, hint=NO_HINT, cited=None):
         return tt[0], 3
     if white_dwarf_teff(sp) or (sp or "").startswith("sd"):
         return t, src
-    if hs and off(hs) > 0.38 and cls in ("O", "B", "A"):
+    # over 13,000 K ESP-HS is the better one (against types: -0.05 in ln Teff, GSP-Phot -0.10 at 14,000 K, -0.24 at 28,000 K)
+    if hs and cls in ("O", "B", "A") and (
+            off(hs) > 0.38 or src == 1 and hs > 13000 and cls != "A" and (mv is None or row[5] is None or bright_enough(row[5], mv, hs))):
         return hs, 4
     if spec and off(spec) > 0.2 and spec < 8000 and cls not in ("O", "B"):
         return spec, 5
@@ -652,8 +788,17 @@ def warm(row, hint, cited):
         slack = 0.3 if t < 10500 else 1.0                                # its companion's); a Be star's disc reddens it too
     else:
         slack = 0.0
-    t, src = less_dust(row, t, src, slack)
-    if src == 2 and row[6] is None and t == teff_colour(row[5], abs_v(row)) and not giant_colour(row[5], abs_v(row)):
+    t1, src1 = less_dust(row, t, src, slack)
+    t, src = with_dust(row, t1, src1)
+    # the dust must not take a star away from its type (HD 114529, B8 V: 19,800 K; mu Cep, M2 Ia, 4,030 K): then the type's Teff
+    if src == 8 and src1 != 8 and said and said[1] and type_fits(row, said, abs_v(row)):
+        off = abs(math.log(t / said[0]))
+        # (a cool giant's colour is the better thermometer, 1.2 % against spectra, its type 5 %: only what is far off. A supergiant's
+        # colour is not a giant's, a hot star's hardly changes)
+        slip = 0.03 if said[2] == "I" and said[0] < 4500 else 0.07 if said[2] == "I" and said[0] < 7000 else 0.12 if said[0] < 5500 else 0.10 if said[0] < 7000 else 0.15 if said[0] < 10000 else 0.25
+        if off > abs(math.log(t1 / said[0])) and off > slip:
+            t, src = said[0], 3
+    if src == 2 and row[6] is None and t == teff_colour(row[5], abs_v(row)) and row[5] >= T_HOT[-1][0] and not giant_colour(row[5], abs_v(row)):
         row[13] = 2                                # (the client has this relation too)
         return
     if t != row[6]:
@@ -755,18 +900,20 @@ SKY_REC = 16
 SKY_UNKNOWN = 32767
 
 
+# BP-RP without dust -> Teff over 7,000 K: Pecaut & Mamajek's standards (table of 2022.04.16) and, from B9 up, the ESP-HS and type
+# medians of 10,000 stars of this catalogue behind < 0.4 mag. (Up to v3.5.5 5 % too hot for A stars, 10-20 % for B7-B9: the
+# colours are flat there. The engine's render/sky.cpp bp_rp and tools/startree/common.py have the same table.)
+T_HOT = [(-0.6, 40000), (-0.5, 40000), (-0.4, 30000), (-0.34, 22500), (-0.275, 17500), (-0.225, 15300), (-0.175, 13300), (-0.13, 11600),
+         (-0.09, 10600), (-0.04, 9750), (0.0, 9400), (0.11, 8620), (0.19, 8130), (0.32, 7540), (0.45, 7050)]
+
+
 def teff_bprp(c):
-    """Python port of the client's srStarTeffBpRp (Gaia BP-RP -> Teff K). Pure."""
+    """Gaia BP-RP -> Teff K; under 7,000 K the old client's relation (srStarTeffBpRp). Pure."""
     if c is None or not math.isfinite(c):
         return None
     c = max(-0.6, min(5.0, c))
-    if c < 0.2:
-        tc = [-0.6, -0.5, -0.4, -0.3, -0.2, -0.1, 0.0, 0.2]
-        tt = [40000, 40000, 30000, 22000, 16000, 12500, 9700, 8495]
-        for i in range(1, len(tc)):
-            if c <= tc[i]:
-                f = (c - tc[i - 1]) / (tc[i] - tc[i - 1])
-                return math.exp(math.log(tt[i - 1]) + f * (math.log(tt[i]) - math.log(tt[i - 1])))
+    if c < T_HOT[-1][0]:
+        return _interp(T_HOT, c)
     if c > 2.0:
         return max(2300.0, 3550.0 - 420.0 * (c - 2.0))
     th = 0.4929 + 0.5092 * c - 0.0353 * c * c

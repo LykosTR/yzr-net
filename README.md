@@ -56,7 +56,7 @@ flowchart LR
 | Gök cisimleri | Gezegenler, uydular, asteroit yörüngeleri, Ay konumu | NASA/JPL Horizons, SBDB | saatte bir |
 | Kuyruklu yıldızlar | Tüm kuyruklu yıldızlar (~4100) | NASA/JPL SBDB | 6 saatte bir |
 | Asteroit kataloğu | Numaralı tüm asteroitler | NASA/JPL SBDB | günde bir |
-| Yıldız kataloğu | En parlak 1 milyon yıldız | ESA Gaia DR3, HYG v4.1 (CC BY-SA 4.0), Schlegel, Finkbeiner ve Davis 1998 toz haritası | haftada bir |
+| Yıldız kataloğu | En parlak 1 milyon yıldız | ESA Gaia DR3, HYG v4.1 (CC BY-SA 4.0); toz: Edenhofer ve ark. 2024, Vergely ve ark. 2022, Marshall ve ark. 2006, Chiang 2023 (CSFD), Schlegel, Finkbeiner ve Davis 1998 | haftada bir |
 | Galaksi kataloğu | ~50 bin galaksi | HyperLEDA | ayda bir |
 | Samanyolu panoraması | 360° galaktik görüntü | ESO / S. Brunier (CC BY 4.0) | ayda bir |
 | Samanyolu’nun ışığı | Yıldızların, tozun ve parlayan gazın ölçülmüş ışığı | ESA/Gaia/DPAC (DR3), Finkbeiner 2003 Hα (WHAM, VTSS, SHASSA), Schlegel, Finkbeiner ve Davis 1998 toz haritası | gerektikçe |
