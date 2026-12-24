@@ -9,7 +9,7 @@
 [![Kod: MIT](https://img.shields.io/badge/kod-MIT-blue.svg)](LICENSE)
 [![Veri: CC BY 4.0](https://img.shields.io/badge/veri-CC%20BY%204.0-lightgrey.svg)](LICENSE-DATA.md)
 ![Platform](https://img.shields.io/badge/platform-Cloudflare-F38020)
-![Sürüm](https://img.shields.io/badge/s%C3%BCr%C3%BCm-v3.5.1-2E7D32)
+![Sürüm](https://img.shields.io/badge/s%C3%BCr%C3%BCm-v3.6.1-2E7D32)
 
 </div>
 
@@ -57,6 +57,7 @@ flowchart LR
 | Kuyruklu yıldızlar | Tüm kuyruklu yıldızlar (~4100) | NASA/JPL SBDB | 6 saatte bir |
 | Asteroit kataloğu | Numaralı tüm asteroitler | NASA/JPL SBDB | günde bir |
 | Yıldız kataloğu | En parlak 1 milyon yıldız | ESA Gaia DR3 ve DR4 (paralakslar), HYG v4.1 (CC BY-SA 4.0); toz: Edenhofer ve ark. 2024, Vergely ve ark. 2022, Marshall ve ark. 2006, Chiang 2023 (CSFD), Schlegel, Finkbeiner ve Davis 1998 | haftada bir |
+| Bütün yıldızlar | Gaia’nın gördüğü 2 milyar yıldızın yeri, uzaklığı ve rengi (bu depoda değil, sitenin veri sunucularında) | ESA/Gaia/DPAC (DR4); küme ve cüce galaksi üyeleri: Vasiliev ve Baumgardt 2021, Baumgardt ve Vasiliev 2021, Hunt ve Reffert 2024, Pace ve ark. 2022; toz: yukarıdaki haritalar | gerektikçe |
 | Galaksi kataloğu | ~50 bin galaksi | HyperLEDA | ayda bir |
 | Samanyolu panoraması | 360° galaktik görüntü | ESO / S. Brunier (CC BY 4.0) | ayda bir |
 | Samanyolu’nun ışığı | Yıldızların, tozun ve parlayan gazın ölçülmüş ışığı | ESA/Gaia/DPAC (DR3), Finkbeiner 2003 Hα (WHAM, VTSS, SHASSA), Schlegel, Finkbeiner ve Davis 1998 toz haritası | gerektikçe |
