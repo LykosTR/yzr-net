@@ -9,7 +9,7 @@
 [![Kod: MIT](https://img.shields.io/badge/kod-MIT-blue.svg)](LICENSE)
 [![Veri: CC BY 4.0](https://img.shields.io/badge/veri-CC%20BY%204.0-lightgrey.svg)](LICENSE-DATA.md)
 ![Platform](https://img.shields.io/badge/platform-Cloudflare-F38020)
-![Sürüm](https://img.shields.io/badge/s%C3%BCr%C3%BCm-v3.6.1-2E7D32)
+![Sürüm](https://img.shields.io/badge/s%C3%BCr%C3%BCm-v3.6.2-2E7D32)
 
 </div>
 
@@ -77,7 +77,11 @@ Sitedeki haritalar ve araçlar bu servisleri kullanır; atıflar ekranda değil 
 | Harita, yer adları, yollar | IP sorgulama haritası | [OpenFreeMap](https://openfreemap.org/) (OpenMapTiles), © [OpenStreetMap](https://www.openstreetmap.org/copyright) katkıda bulunanlar |
 | Arazi yükseltisi | IP sorgulama haritası, Arazi katmanı | [Mapterhorn](https://mapterhorn.com/) |
 | IP konumu ve ağ bilgileri | IP sorgulama | RIPEstat, RDAP, ipapi.is, ip-api, country.is, OpenStreetMap Nominatim, Cloudflare DNS, ipify; bayraklar flagcdn.com |
-| Döviz kurları | Birim çevirici | [Frankfurter](https://frankfurter.dev/) (Avrupa Merkez Bankası) |
+| Döviz kurları | Birim çevirici, Siberus | [Frankfurter](https://frankfurter.dev/); yedeği Avrupa Merkez Bankası |
+| Hava durumu | Siberus | [Open-Meteo](https://open-meteo.com/) (CC BY 4.0); yedeği [MET Norway](https://api.met.no/) (CC BY 4.0) |
+| Yerler ve adresler | Siberus | OpenStreetMap Nominatim, [Wikidata](https://www.wikidata.org/); harita bağlantısı Google Haritalar'a açılır |
+| Resmî tatiller | Siberus | [Nager.Date](https://date.nager.at/); yedeği Google'ın açık tatil takvimleri; dinî bayramlar Diyanet İşleri Başkanlığı takvimi |
+| Görevdeki kişiler | Siberus | [Wikidata](https://www.wikidata.org/) (CC0) |
 | Arka plan silme modeli | Arka plan silme | IMG.LY background-removal, IS-Net (AGPL-3.0) |
 
 ## ⚖️ Lisans ve atıf
