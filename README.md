@@ -9,7 +9,7 @@
 [![Kod: MIT](https://img.shields.io/badge/kod-MIT-blue.svg)](LICENSE)
 [![Veri: CC BY 4.0](https://img.shields.io/badge/veri-CC%20BY%204.0-lightgrey.svg)](LICENSE-DATA.md)
 ![Platform](https://img.shields.io/badge/platform-Cloudflare-F38020)
-![Sürüm](https://img.shields.io/badge/s%C3%BCr%C3%BCm-v3.6.3-2E7D32)
+![Sürüm](https://img.shields.io/badge/s%C3%BCr%C3%BCm-v3.6.4-2E7D32)
 
 </div>
 
@@ -84,6 +84,8 @@ Sitedeki haritalar ve araçlar bu servisleri kullanır; atıflar ekranda değil 
 | Resmî tatiller | Siberus | Cihazda hesaplanır: ülke kuralları [date-holidays](https://github.com/commenthol/date-holidays) (CC BY-SA 4.0), Türkiye'deki dinî günler Diyanet İşleri Başkanlığı ölçütü |
 | Görevdeki kişiler | Siberus | [Wikidata](https://www.wikidata.org/) (CC0) |
 | Arka plan silme modeli | Arka plan silme | IMG.LY background-removal, IS-Net (AGPL-3.0) |
+| Oyun dokuları ve modelleri | [YZR Racing](https://yzrnet.com/games) | [ambientCG](https://ambientcg.com/), [Poly Haven](https://polyhaven.com/), [MakeHuman](http://www.makehumancommunity.org/) (CC0); [EZ-Tree](https://github.com/dgreenheck/ez-tree) (MIT); [TextureCan](https://www.texturecan.com/) |
+| Oyun altyapısı | YZR Racing | [three.js](https://threejs.org/), mp4-muxer, webm-muxer (MIT); Archivo, Geologica yazı tipleri (OFL 1.1) |
 
 ## ⚖️ Lisans ve atıf
 
