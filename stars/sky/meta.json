@@ -1,0 +1,1 @@
+{"at":1798036121790,"n":1000000,"tiers":[50000,250000,1000000],"rec":16,"fields":"f32 x,y,z pc ICRS; i16 absmag*100 (32767 unknown); u16 teff K","band":"V","epoch":2016.0,"av":"u16 A_V*100","tsrc":{"unknown":0,"gsp-phot":554598,"colour":7201,"spectral type":8110,"esp-hs":26241,"gsp-spec":5291,"paper":5,"brightness":850,"colour, dust map":397704},"dusty":961164}
